@@ -5,7 +5,8 @@
 | Proyecto | Sitio web oficial de **platziFC** |
 | Club | Equipo de fútbol profesional, Bogotá D.C., Colombia |
 | Competencia | Segunda categoría del fútbol profesional colombiano (Torneo de Primera B – DIMAYOR) |
-| Versión del documento | 1.0 |
+| Versión del documento | 1.1 |
+| Cambios v1.1 | Backend migrado de Payload CMS / Neon / Docker a **Supabase** (Postgres + Auth + Storage). Se agrega la **política de RLS** (§12.4) y el panel `/admin` propio |
 | Fecha | 2026-11-26 |
 | Rol del autor | Senior Software Manager / Software Architect |
 | Equipo de desarrollo | 1 persona (desarrollador full‑stack en formación) |
@@ -51,10 +52,10 @@ platziFC debuta en la segunda categoría del fútbol profesional colombiano y ne
 
 Como el desarrollo lo hace **una sola persona que está aprendiendo**, la estrategia es **incremental y de bajo riesgo**:
 
-- **Fase MVP (unas 10 semanas):** sitio de contenidos rápido, bien posicionado en buscadores y editable sin código (noticias, plantel, calendario, resultados, tabla, club y patrocinadores), más captación de hinchas con newsletter.
+- **Fase MVP (unas 12 semanas):** sitio de contenidos rápido, bien posicionado en buscadores y editable sin código (noticias, plantel, calendario, resultados, tabla, club y patrocinadores), más captación de hinchas con newsletter.
 - **Fases de monetización (en orden de complejidad creciente):** Tienda → Socios → Boletería. Cada fase reutiliza lo que construyó la anterior: pagos, cuentas de usuario y notificaciones.
 
-**Stack recomendado:** Next.js (App Router, TypeScript) + **Payload CMS** (CMS headless que se instala dentro de la misma app de Next.js) + PostgreSQL + Tailwind CSS, desplegado en Vercel. Para cobrar se usa una pasarela colombiana (**Wompi** como opción principal), con PSE, tarjetas, Nequi y Bancolombia.
+**Stack recomendado:** Next.js (App Router, TypeScript) + **Supabase** (PostgreSQL, Auth y Storage, con el esquema en migraciones SQL protegido por **Row Level Security**) + Tailwind CSS + shadcn/ui, con un panel `/admin` propio y desplegado en Vercel. No se usa Docker: desarrollo y producción son dos proyectos de Supabase en la nube. Para cobrar se usa una pasarela colombiana (**Wompi** como opción principal), con PSE, tarjetas, Nequi y Bancolombia.
 
 ---
 
@@ -70,8 +71,8 @@ Como el desarrollo lo hace **una sola persona que está aprendiendo**, la estrat
 | # | Supuesto | Impacto si es falso |
 |---|---|---|
 | S1 | Una sola persona desarrolla, con unas 10–15 h/semana | Cambian los plazos (ver §14) |
-| S2 | El club nombra a alguien de prensa/comunicaciones que carga contenido en el CMS | Sin contenido, el sitio no aporta valor |
-| S3 | No hay API oficial pública de datos de la Primera B; resultados y tablas se cargan a mano en el CMS | Se puede integrar un proveedor de datos después (ver §20) |
+| S2 | El club nombra a alguien de prensa/comunicaciones que carga contenido en el panel `/admin` | Sin contenido, el sitio no aporta valor |
+| S3 | No hay API oficial pública de datos de la Primera B; resultados y tablas se cargan a mano en el panel `/admin` | Se puede integrar un proveedor de datos después (ver §20) |
 | S4 | El club tiene NIT y cuenta bancaria para abrir una pasarela de pagos | Sin esto no hay tienda, socios ni boletería |
 | S5 | La identidad visual (escudo, colores, tipografía) **no existe** y es parte del proyecto | Si ya existe, la Fase 0 se acorta |
 | S6 | Sitio solo en español; la arquitectura queda lista para agregar inglés sin reescribir | — |
@@ -106,7 +107,10 @@ Como el desarrollo lo hace **una sola persona que está aprendiendo**, la estrat
 | **Periodista / medio** | Sala de prensa, comunicados, fotos oficiales, acreditaciones |
 | **Jugador / talento juvenil** | Información de convocatorias o pruebas (fase posterior) |
 
-### 4.2 Roles internos (CMS / backoffice)
+### 4.2 Roles internos (panel `/admin`)
+
+> Los roles se guardan en la tabla `user_roles` (enum `app_role`) y se aplican en dos capas: en el servidor (`requireRole`) y en la base de datos (políticas RLS, §12.4). El rol `admin` hereda todos los demás.
+
 | Rol | Permisos |
 |---|---|
 | **Super Admin** | Todo, incluida la configuración, los usuarios y las integraciones |
@@ -183,7 +187,8 @@ URLs en español, pensadas para SEO local:
 │   ├── /mi-cuenta/boletas          Boletas con QR
 │   └── /mi-cuenta/datos
 ├── /legal/[slug]                   Términos, privacidad, cookies, cambios y devoluciones
-└── /admin                          Panel del CMS (Payload)
+├── /ingresar · /recuperar          Acceso (Supabase Auth)
+└── /admin                          Panel de administración propio (rol de staff + RLS)
 ```
 
 ---
@@ -200,7 +205,7 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 | RF-HOM-03 | Bloque de últimas noticias (3–6) y noticia destacada | M |
 | RF-HOM-04 | Franja de patrocinadores por nivel (principal, oficial, aliado) | M |
 | RF-HOM-05 | Mini tabla de posiciones con la posición de platziFC resaltada | S |
-| RF-HOM-06 | Los bloques de la home se ordenan y activan desde el CMS (page builder por bloques) | S |
+| RF-HOM-06 | Los bloques de la home se ordenan y activan desde `/admin` (tabla `home_sections`) | S |
 | RF-HOM-07 | Menú responsive, footer con redes sociales, enlaces legales y newsletter | M |
 | RF-HOM-08 | Banner de alerta global configurable (p. ej. "Partido aplazado") | S |
 
@@ -232,7 +237,7 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 | RF-MAT-03 | Partido: torneo, fecha (jornada), local/visitante, estadio, fecha y hora (America/Bogota), estado (programado, en juego, finalizado, aplazado, suspendido) y marcador | M |
 | RF-MAT-04 | Ficha de partido: previa, alineaciones, eventos (goles, tarjetas, cambios), crónica, galería y video | M |
 | RF-MAT-05 | Calendario filtrable por torneo y vista de resultados | M |
-| RF-MAT-06 | Tabla de posiciones cargada desde el CMS (manual al inicio) y lista para integración externa | M |
+| RF-MAT-06 | Tabla de posiciones cargada desde `/admin` (manual al inicio) y lista para integración externa | M |
 | RF-MAT-07 | Exportar o suscribirse al calendario (.ics / Google Calendar) | C |
 | RF-MAT-08 | Datos estructurados `SportsEvent` (schema.org) para rich results | S |
 
@@ -260,7 +265,7 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 ### 7.8 Módulo Cuentas de usuario (ACC) — desde F4
 | ID | Requerimiento | Prioridad |
 |---|---|---|
-| RF-ACC-01 | Registro e inicio de sesión con email y contraseña, más login con Google | M |
+| RF-ACC-01 | Registro e inicio de sesión con email y contraseña, más login con Google (Supabase Auth). Al registrarse, un trigger crea el `profile` | M |
 | RF-ACC-02 | Verificación de email y recuperación de contraseña | M |
 | RF-ACC-03 | Perfil: nombre, tipo y número de documento (CC, CE, TI, PA), teléfono, fecha de nacimiento y dirección | M |
 | RF-ACC-04 | Área "Mi cuenta" con pedidos, membresía y boletas | M |
@@ -274,7 +279,7 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 | RF-SHP-03 | Personalización de camiseta (nombre y número) con sobrecosto | S |
 | RF-SHP-04 | Carrito persistente (invitado y usuario registrado) | M |
 | RF-SHP-05 | Checkout: datos de facturación, envío (Bogotá y nacional) o recogida en sede, y pago | M |
-| RF-SHP-06 | Cálculo de envío por zona (tabla configurable en el CMS) | M |
+| RF-SHP-06 | Cálculo de envío por zona (tabla `shipping_zones` configurable en `/admin`) | M |
 | RF-SHP-07 | Cupones de descuento (porcentaje o valor fijo, vigencia, límite de usos) | S |
 | RF-SHP-08 | Estados de pedido: pendiente de pago → pagado → en preparación → enviado → entregado / cancelado / reembolsado | M |
 | RF-SHP-09 | Correos transaccionales: confirmación, pago aprobado, envío con guía | M |
@@ -324,11 +329,12 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 ### 7.13 Módulo Administración (ADM)
 | ID | Requerimiento | Prioridad |
 |---|---|---|
-| RF-ADM-01 | Panel de administración (Payload Admin) con roles y permisos por colección (ver §4.2) | M |
-| RF-ADM-02 | Biblioteca de medios con recorte, texto alternativo obligatorio y optimización automática | M |
-| RF-ADM-03 | Historial de versiones y restauración de contenido | S |
+| RF-ADM-01 | Panel de administración propio en `/admin` (Next.js + shadcn/ui) con roles (ver §4.2); cada pantalla muestra solo los módulos del rol y RLS impide el resto | M |
+| RF-ADM-02 | Biblioteca de medios sobre Supabase Storage, con texto alternativo obligatorio, punto focal y optimización vía `next/image` | M |
+| RF-ADM-03 | Historial de versiones y restauración de contenido (tabla `content_revisions`) | S |
 | RF-ADM-04 | Configuración global: redes sociales, datos de contacto, SEO por defecto y banner de alerta | M |
-| RF-ADM-05 | Bitácora de auditoría de acciones sensibles (pedidos, reembolsos, boletas) | S |
+| RF-ADM-05 | Bitácora de auditoría de acciones sensibles (pedidos, reembolsos, boletas, cambios de roles) con triggers que escriben en `public.audit_log` (solo lectura para `admin`) | S |
+| RF-ADM-06 | Gestión de usuarios del staff (solo `admin`): invitar por email, asignar y revocar roles | M |
 
 ---
 
@@ -337,7 +343,7 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 | ID | Categoría | Requerimiento |
 |---|---|---|
 | RNF-01 | Rendimiento | LCP < 2,5 s, INP < 200 ms, CLS < 0,1 en móvil 4G (p75). Lighthouse ≥ 90 en todas las categorías |
-| RNF-02 | Rendimiento | Páginas de contenido estáticas o con ISR (revalidación por evento desde el CMS). Imágenes en AVIF/WebP con `next/image` |
+| RNF-02 | Rendimiento | Páginas de contenido estáticas o con ISR (revalidación por evento al guardar en `/admin`). Imágenes en AVIF/WebP con `next/image` |
 | RNF-03 | Escalabilidad | Aguantar picos de 50× el tráfico normal en apertura de boletería y días de partido (CDN + colas de reserva) |
 | RNF-04 | Disponibilidad | 99,5 % mensual; 99,9 % durante ventanas de venta de boletería |
 | RNF-05 | Mobile‑first | Diseño pensado primero para pantallas de 360 px; más del 80 % del tráfico esperado es móvil |
@@ -345,14 +351,15 @@ Formato de IDs: `RF-<módulo>-<n>`. Prioridad: **M** = Must, **S** = Should, **C
 | RNF-07 | SEO | Metadatos por página, sitemap.xml, robots.txt, URLs limpias en español, schema.org (`SportsTeam`, `SportsEvent`, `NewsArticle`, `Product`, `Person`), Open Graph |
 | RNF-08 | Seguridad | OWASP Top 10, cabeceras de seguridad (CSP, HSTS), validación con Zod en servidor, protección CSRF, rate limiting en login, formularios y checkout, CAPTCHA (Cloudflare Turnstile) |
 | RNF-09 | Seguridad | Ningún dato de tarjeta pasa por nuestros servidores (PCI DSS delegado en la pasarela) |
-| RNF-10 | Seguridad | Secretos solo en variables de entorno; firma HMAC de webhooks y de QR; contraseñas con hash (bcrypt/argon2) |
+| RNF-10 | Seguridad | Secretos solo en variables de entorno; firma HMAC de webhooks y de QR; contraseñas y sesiones gestionadas por Supabase Auth; la clave secreta de Supabase solo en el servidor (`server-only`) |
+| RNF-18 | Seguridad de datos | **RLS habilitado en el 100 % de las tablas de `public`** según la política de §12.4, verificado en CI y con pruebas automáticas de la matriz de acceso |
 | RNF-11 | Privacidad | Banner de cookies con consentimiento granular; analítica sin datos personales hasta que haya consentimiento |
 | RNF-12 | Zona horaria y formato | Todas las fechas se guardan en UTC y se muestran en `America/Bogota`; moneda COP sin decimales (`$ 120.000`); formato `es-CO` |
 | RNF-13 | Mantenibilidad | TypeScript estricto, ESLint + Prettier, convención de commits, ADRs para decisiones relevantes |
 | RNF-14 | Observabilidad | Registro de errores (Sentry), logs estructurados y alertas para pagos fallidos o webhooks rechazados |
-| RNF-15 | Respaldo | Backups diarios automáticos de la base de datos con retención de 7–30 días; prueba de restauración trimestral |
+| RNF-15 | Respaldo | Backups diarios automáticos del proyecto de producción en Supabase (plan Pro, retención de 7 días; PITR opcional) más un export semanal externo; prueba de restauración trimestral |
 | RNF-16 | Internacionalización | Textos de interfaz centralizados para poder agregar inglés en el futuro sin refactorizar |
-| RNF-17 | Usabilidad del CMS | Un editor sin conocimientos técnicos publica una noticia completa en ≤ 10 minutos |
+| RNF-17 | Usabilidad del admin | Un editor sin conocimientos técnicos publica una noticia completa en ≤ 10 minutos |
 
 ---
 
@@ -404,25 +411,41 @@ Como la marca **no existe aún**, la Fase 0 incluye definir una identidad mínim
 
 | Capa | Tecnología | Por qué |
 |---|---|---|
-| Framework web | **Next.js 15+** (App Router, React Server Components, TypeScript) | SEO, rendimiento (SSG/ISR), ecosistema enorme y mucho material de aprendizaje |
-| CMS headless | **Payload CMS 3** | Se instala **dentro** de la misma app de Next.js: un solo repositorio y un solo despliegue. Escrito en TypeScript, usa PostgreSQL, incluye autenticación, roles, versiones, biblioteca de medios y API REST/GraphQL/Local. Ideal para un desarrollador solo |
-| Base de datos | **PostgreSQL** (Neon o Supabase) | Relacional: pedidos, inventario y boletas necesitan transacciones ACID |
-| ORM / acceso | Adaptador Postgres de Payload (Drizzle por debajo) | Esquema tipado y migraciones |
+| Framework web | **Next.js** (App Router, React Server Components, Server Actions, TypeScript) | SEO, rendimiento (SSG/ISR), ecosistema enorme y mucho material de aprendizaje |
+| Backend (BaaS) | **Supabase** | PostgreSQL gestionado más Auth, Storage, Data API, Cron y Realtime en un solo proveedor, con un plan gratuito generoso. **No requiere Docker** si se trabaja contra proyectos en la nube |
+| Base de datos | **PostgreSQL de Supabase** | Relacional: pedidos, inventario y boletas necesitan transacciones ACID |
+| Esquema | **Migraciones SQL versionadas** en `supabase/migrations/`, aplicadas con la Supabase CLI (`supabase db push`) | El esquema, los índices y las **políticas RLS** viven en el repositorio como fuente de verdad |
+| Tipos | `supabase gen types typescript` → `src/lib/supabase/database.types.ts` | Consultas tipadas de punta a punta |
+| Acceso a datos | `@supabase/supabase-js` + `@supabase/ssr` | Sesión en cookies para Server Components, Server Actions y Route Handlers |
+| Autorización | **Row Level Security (RLS)** en todas las tablas, más roles en `user_roles` (ver §12.4) | La base de datos es la última barrera: aunque falle el código, Postgres no entrega filas no autorizadas |
+| Autenticación | **Supabase Auth** (email/contraseña e invitaciones para el staff; Google OAuth para hinchas desde F4) | Verificación de email, recuperación, sesiones y hash de contraseñas resueltos |
+| Panel de administración | **Propio en Next.js** (`/admin`) con shadcn/ui, TanStack Table, React Hook Form + Zod | Hecho a la medida del club; los permisos se aplican con RLS |
+| Editor de contenido | **Tiptap** (documento JSON en una columna `jsonb`, renderizado en el servidor) | Editor enriquecido extensible (embebidos de YouTube, X e Instagram) |
+| Medios | **Supabase Storage** (buckets con políticas) + `next/image` | CDN, permisos por rol y optimización de imágenes en Next.js |
 | Estilos | **Tailwind CSS** + **shadcn/ui** | Productividad, design tokens y componentes accesibles |
 | Validación | **Zod** | Esquemas compartidos entre cliente y servidor |
-| Medios | Vercel Blob o Cloudinary / S3 | CDN y transformaciones de imagen |
-| Email | **Resend** + React Email | Correos transaccionales con plantillas en React |
-| Pagos | **Wompi** (alternativas: PayU, Mercado Pago) | Opera en Colombia con PSE, Nequi y Bancolombia; buena documentación |
+| Email | **Resend** + React Email (también como SMTP de Supabase Auth) | Correos transaccionales y de autenticación con plantillas propias |
+| Pagos | **Wompi** (alternativas: PayU, Mercado Pago) | Opera en Colombia con PSE, Nequi y Bancolombia |
 | Facturación | Proveedor tecnológico DIAN con API (Alegra, Siigo, etc.) | Obligación legal |
 | Hosting | **Vercel** | Despliegue nativo de Next.js, previews por PR y CDN global |
-| Tareas programadas | Vercel Cron Jobs | Expirar reservas, recordatorios de renovación y conciliación |
+| Tareas programadas | **Supabase Cron** (`pg_cron`) para tareas de base de datos y **Vercel Cron** para tareas que llaman servicios externos | Expirar reservas, recordatorios, revalidación y conciliación |
+| Tiempo real | **Supabase Realtime** (F6+) | Reportes de boletería en vivo y minuto a minuto futuro |
 | Anti‑bots | Cloudflare Turnstile | CAPTCHA gratuito y amigable |
 | Analítica | Vercel Analytics + GA4 (o PostHog) | Tráfico y embudos de conversión |
 | Errores | **Sentry** | Captura de errores en el front y el back |
-| Pruebas | Vitest + Testing Library + Playwright | Pruebas unitarias, de componentes y E2E |
-| CI/CD | GitHub Actions + Vercel | Lint, tipos, pruebas y despliegue automático |
+| Pruebas | Vitest + Testing Library + Playwright, más **pruebas de RLS** con `supabase-js` | Unitarias, de componentes, E2E y permisos |
+| CI/CD | GitHub Actions + Vercel | Lint, tipos, pruebas, migraciones y despliegue automático |
 
-> **ADR‑001:** Se elige Payload en lugar de Sanity o Strapi porque Sanity guarda el contenido en su nube (habría que montar aparte la base transaccional para pedidos y boletas) y Strapi exige desplegar y mantener un segundo servidor. Payload unifica contenido, usuarios y comercio en un solo Postgres y un solo despliegue: menos piezas que operar para una persona sola.
+> **ADR‑001 (revisado en v1.1): Supabase como backend completo, sin Payload CMS ni Docker.**
+> **Motivos:**
+> - Un solo proveedor para la base de datos, la autenticación y los archivos.
+> - El esquema SQL explícito es la fuente de verdad, con seguridad a nivel de fila aplicada por la propia base de datos.
+> - Supabase Auth cubre las cuentas de hinchas de F4 sin trabajo extra.
+> - No hace falta Docker en ninguna etapa.
+>
+> **Costo de la decisión:** hay que construir el panel `/admin`, la vista previa y el historial de contenido, lo que suma unas **2–3 semanas a F2**.
+>
+> **Alternativa descartada:** Payload sobre el Postgres de Supabase. Habría dos fuentes de esquema, y RLS solo serviría para bloquear la API pública.
 
 ### 11.2 Diagrama de arquitectura
 
@@ -431,45 +454,59 @@ flowchart LR
     subgraph Cliente
         U[Hincha<br/>navegador móvil/desktop]
         V[PWA Validador<br/>en puerta]
-        E[Editor / Admin]
+        E[Staff del club<br/>editor / comercial / taquilla]
     end
 
     subgraph Vercel["Vercel (CDN + Serverless)"]
-        N[Next.js App Router<br/>páginas SSG/ISR + Server Actions]
-        P[Payload CMS<br/>/admin + API]
-        W[Route Handlers<br/>/api/webhooks/*]
-        C[Cron Jobs]
+        N[Next.js App Router<br/>sitio público SSG/ISR]
+        A[Panel /admin<br/>Server Actions]
+        W[Route Handlers<br/>/api/webhooks/* · /api/cron/*]
     end
 
-    DB[(PostgreSQL<br/>Neon/Supabase)]
-    S3[(Almacenamiento de medios<br/>Blob/Cloudinary)]
+    subgraph SB["Supabase (proyecto dev / proyecto prod)"]
+        AU[Auth]
+        DB[(PostgreSQL<br/>+ RLS)]
+        ST[(Storage<br/>buckets con políticas)]
+        CR[Cron · pg_cron]
+        RT[Realtime]
+    end
+
     PG[Wompi<br/>Pasarela de pagos]
     FE[Proveedor<br/>Factura electrónica DIAN]
-    EM[Resend<br/>Email]
+    EM[Resend<br/>Email + SMTP de Auth]
     SE[Sentry / Analytics]
 
     U --> N
-    V --> N
-    E --> P
-    N <--> P
-    P <--> DB
-    P <--> S3
+    V --> W
+    E --> A
+    N -- clave publishable<br/>(sujeto a RLS) --> DB
+    A -- sesión del usuario<br/>(sujeto a RLS) --> DB
+    A --> ST
+    U --> AU
+    E --> AU
+    AU --> EM
     N -- checkout --> PG
     PG -- webhook firmado --> W
-    W --> DB
+    W -- clave secreta<br/>(solo servidor) --> DB
     W --> FE
     W --> EM
-    C --> DB
-    C --> EM
+    CR --> DB
+    DB --> RT
     N --> SE
 ```
 
 ### 11.3 Principios de arquitectura
-1. **Monolito modular:** una sola app de Next.js organizada por **módulos de dominio** (`content`, `matches`, `shop`, `membership`, `ticketing`, `payments`, `notifications`). Más simple que microservicios y fácil de dividir después si hace falta.
-2. **El servidor es la fuente de verdad:** precios, inventario y estados se calculan en el servidor; el cliente nunca envía precios.
-3. **Pagos dirigidos por eventos:** `Orden creada (pendiente)` → redirección a Wompi → **webhook** `transaction.updated` → verificar la firma → transición idempotente del estado → efectos (factura, email, emisión de boleta o membresía).
-4. **Contenido estático, comercio dinámico:** las páginas de contenido se generan estáticas o con ISR y se revalidan con *hooks* `afterChange` de Payload; carrito, checkout y cuenta se renderizan dinámicamente.
-5. **Abstracciones en los bordes:** `PaymentProvider`, `InvoiceProvider` y `EmailProvider` como interfaces, para cambiar de proveedor sin tocar el dominio.
+1. **Monolito modular:** una sola app de Next.js organizada por **módulos de dominio** (`content`, `matches`, `shop`, `membership`, `ticketing`, `payments`, `notifications`). Cada módulo agrupa sus consultas a Supabase y su lógica de negocio pura.
+2. **Defensa en profundidad con RLS:** la autorización se verifica en el servidor (`requireRole`) **y** en la base de datos (políticas RLS). Si una de las dos falla, la otra protege los datos.
+3. **Tres clientes de Supabase con propósitos distintos:**
+   - **Público**, con la clave *publishable* y sin sesión: páginas estáticas e ISR. Solo ve lo que RLS permite a `anon`.
+   - **De sesión**, con la clave *publishable* más las cookies del usuario: admin, "Mi cuenta" y acciones del usuario. RLS se aplica según `auth.uid()` y sus roles.
+   - **Administrativo**, con la clave **secreta**, que ignora RLS: **solo en servidor** (`import 'server-only'`) y solo en módulos de confianza (webhooks, crons, seed, formularios públicos después de validar Turnstile).
+4. **El servidor es la fuente de verdad:** precios, inventario y estados se calculan en el servidor; el cliente nunca envía precios.
+5. **Pagos dirigidos por eventos:** `Orden creada (pendiente)` → redirección a Wompi → **webhook** `transaction.updated` → verificar la firma → transición idempotente del estado → efectos (factura, email, emisión de boleta o membresía).
+6. **Contenido estático, comercio dinámico:** las páginas de contenido se generan estáticas o con ISR. Cada Server Action del admin que guarda contenido llama a `revalidateTag` / `revalidatePath`. Carrito, checkout y cuenta se renderizan dinámicamente.
+7. **Abstracciones en los bordes:** `PaymentProvider`, `InvoiceProvider` y `EmailProvider` como interfaces, para cambiar de proveedor sin tocar el dominio.
+8. **Migraciones compatibles hacia atrás** (patrón *expand / contract*): el despliegue de Vercel y la migración de producción no son atómicos entre sí.
 
 ### 11.4 Flujo de compra (tienda, membresía y boleta comparten el mismo patrón)
 
@@ -477,207 +514,565 @@ flowchart LR
 sequenceDiagram
     actor H as Hincha
     participant APP as Next.js (Server Action)
-    participant DB as PostgreSQL
+    participant DB as Supabase Postgres
     participant WP as Wompi
-    participant WH as Webhook Handler
+    participant WH as Webhook Handler (clave secreta)
     participant FE as Factura DIAN
     participant EM as Email
 
-    H->>APP: Confirmar checkout
-    APP->>DB: Crear Order(PENDING) + reservar inventario (TTL 10 min)
+    H->>APP: Confirmar checkout (sesión del usuario)
+    APP->>DB: RPC create_shop_order() → Order(pending) + stock descontado (la orden vence en 30 min)
     APP->>WP: Generar referencia + firma de integridad
     APP-->>H: Redirigir a Wompi Checkout
     H->>WP: Pagar (PSE / tarjeta / Nequi)
     WP-->>H: Redirigir a /checkout/resultado (solo informativo)
     WP->>WH: POST evento transaction.updated
-    WH->>WH: Verificar checksum + idempotencia
+    WH->>WH: Verificar checksum y llamar RPC apply_payment_event() (idempotente, usa private.webhook_events)
     alt APPROVED
         WH->>DB: Order → PAID, confirmar inventario
         WH->>FE: Emitir factura electrónica
         WH->>EM: Confirmación + boleta/carnet con QR
     else DECLINED / ERROR / VOIDED
-        WH->>DB: Order → FAILED, liberar inventario
+        WH->>DB: Pago → declined (la orden sigue pendiente: el hincha puede reintentar)
         WH->>EM: Notificar pago rechazado
+        Note over DB: El cron expire-pending-orders libera inventario al vencer la orden
     end
 ```
 
 ### 11.5 Seguridad de QR (boletas y carnet)
 - El QR contiene un **token firmado** (JWT compacto o HMAC‑SHA256) con `ticketId`, `matchId` y `exp`, nunca datos personales.
-- La validación en puerta consulta el servidor y marca la boleta como `USED` en una transacción atómica, para evitar doble ingreso.
+- La validación en puerta llama a un endpoint del servidor que verifica el rol `validator` y ejecuta una función SQL que marca la boleta como `used` en una transacción atómica (`UPDATE … WHERE status = 'valid'`), para evitar doble ingreso.
 - Modo de respaldo: la PWA descarga antes del partido la lista de boletas válidas (solo hashes) para validar sin conexión y sincroniza después.
 
 ---
 
 ## 12. Modelo de datos
 
-### 12.1 Colecciones principales (Payload)
+### 12.1 Esquemas de base de datos
+| Esquema | Contenido | ¿Expuesto por la Data API? |
+|---|---|---|
+| `public` | Tablas del negocio. **Todas con RLS habilitado** | Sí (por eso RLS es obligatorio) |
+| `private` | Funciones de apoyo para las políticas (`has_role`, `has_any_role`), triggers, funciones de cron y tablas internas (`webhook_events`, `rate_limits`, `app_environment`) | **No** |
+| `auth`, `storage` | Gestionados por Supabase (usuarios, archivos) | Parcial (lo gestiona Supabase) |
 
-| Dominio | Colecciones |
+### 12.2 Tablas principales (`public`)
+
+| Dominio | Tablas |
 |---|---|
-| Contenido | `posts`, `categories`, `tags`, `pages`, `media`, `galleries`, `press-releases` |
-| Club | `players`, `staff`, `sponsors`, `venues` (estadios) |
-| Competencia | `seasons`, `competitions`, `teams` (rivales), `matches`, `match-events`, `standings` |
-| Comunidad | `newsletter-subscribers`, `contact-messages`, `sponsor-leads` |
-| Usuarios | `users` (admins/staff con roles), `customers` (hinchas con cuenta) |
-| Tienda | `products`, `product-variants`, `product-categories`, `carts`, `orders`, `order-items`, `coupons`, `shipping-zones` |
-| Pagos | `payments` (transacciones), `webhook-events` (registro de idempotencia), `invoices` |
-| Socios | `membership-plans`, `memberships` |
-| Boletería | `ticketed-events`, `sections` (localidades), `ticket-types`, `reservations`, `tickets`, `scans` |
-| Globals | `site-settings`, `header`, `footer`, `seo-defaults`, `alert-banner` |
+| Identidad | `profiles` (1:1 con `auth.users`), `user_roles` |
+| Configuración | `site_settings` (fila única), `navigation_items`, `alert_banners`, `home_sections` |
+| Contenido | `posts`, `categories`, `tags`, `post_tags`, `pages`, `media`, `galleries`, `gallery_items`, `content_revisions` |
+| Club | `players`, `player_seasons`, `staff_members`, `sponsors`, `venues` |
+| Competencia | `seasons`, `competitions`, `teams`, `matches`, `match_lineups`, `match_events`, `standings`, `standing_rows` |
+| Comunidad | `newsletter_subscribers`, `contact_messages`, `sponsor_leads` |
+| Tienda (F4) | `product_categories`, `products`, `product_variants`, `carts`, `cart_items`, `orders`, `order_items`, `coupons`, `shipping_zones` |
+| Pagos (F4) | `payments`, `invoices` (más `private.webhook_events`), `customer_addresses` |
+| Socios (F5) | `membership_plans`, `memberships` |
+| Boletería (F6) | `ticketed_events`, `sections`, `ticket_types`, `tickets` (en estado `pending` actúan como reserva), `scans` |
 
-### 12.2 Diagrama entidad‑relación (simplificado)
+### 12.3 Diagrama entidad‑relación (simplificado)
 
 ```mermaid
 erDiagram
-    SEASON ||--o{ COMPETITION : contiene
-    COMPETITION ||--o{ MATCH : programa
-    VENUE ||--o{ MATCH : "se juega en"
-    TEAM ||--o{ MATCH : "rival de"
-    MATCH ||--o{ MATCH_EVENT : registra
-    PLAYER ||--o{ MATCH_EVENT : protagoniza
-    COMPETITION ||--o{ STANDING : tiene
-    POST }o--o{ PLAYER : menciona
-    POST }o--o{ MATCH : relaciona
+    AUTH_USERS ||--|| PROFILES : "1:1"
+    AUTH_USERS ||--o{ USER_ROLES : tiene
 
-    CUSTOMER ||--o{ ORDER : realiza
-    ORDER ||--|{ ORDER_ITEM : contiene
-    PRODUCT ||--|{ PRODUCT_VARIANT : tiene
-    PRODUCT_VARIANT ||--o{ ORDER_ITEM : "vendido como"
-    ORDER ||--o{ PAYMENT : "pagado con"
-    ORDER ||--o| INVOICE : factura
+    SEASONS ||--o{ COMPETITIONS : contiene
+    COMPETITIONS ||--o{ MATCHES : programa
+    VENUES ||--o{ MATCHES : "se juega en"
+    TEAMS ||--o{ MATCHES : "local/visitante"
+    MATCHES ||--o{ MATCH_LINEUPS : alinea
+    MATCHES ||--o{ MATCH_EVENTS : registra
+    PLAYERS ||--o{ MATCH_EVENTS : protagoniza
+    PLAYERS ||--o{ PLAYER_SEASONS : "dorsal por temporada"
+    COMPETITIONS ||--o{ STANDINGS : tiene
+    STANDINGS ||--|{ STANDING_ROWS : filas
+    CATEGORIES ||--o{ POSTS : clasifica
+    POSTS }o--o{ TAGS : "post_tags"
 
-    MEMBERSHIP_PLAN ||--o{ MEMBERSHIP : define
-    CUSTOMER ||--o{ MEMBERSHIP : posee
-    ORDER ||--o| MEMBERSHIP : origina
+    PROFILES ||--o{ ORDERS : realiza
+    ORDERS ||--|{ ORDER_ITEMS : contiene
+    PRODUCTS ||--|{ PRODUCT_VARIANTS : tiene
+    PRODUCT_VARIANTS ||--o{ ORDER_ITEMS : "vendido como"
+    ORDERS ||--o{ PAYMENTS : "pagado con"
+    ORDERS ||--o| INVOICES : factura
 
-    MATCH ||--o| TICKETED_EVENT : "a la venta como"
-    TICKETED_EVENT ||--|{ SECTION : "localidades"
-    SECTION ||--|{ TICKET_TYPE : precios
-    TICKET_TYPE ||--o{ TICKET : emite
-    ORDER ||--o{ TICKET : origina
-    TICKET ||--o{ SCAN : "validado en"
+    MEMBERSHIP_PLANS ||--o{ MEMBERSHIPS : define
+    PROFILES ||--o{ MEMBERSHIPS : posee
+
+    MATCHES ||--o| TICKETED_EVENTS : "a la venta como"
+    TICKETED_EVENTS ||--|{ SECTIONS : localidades
+    SECTIONS ||--|{ TICKET_TYPES : precios
+    TICKET_TYPES ||--o{ TICKETS : emite
+    ORDERS ||--o{ TICKETS : origina
+    TICKETS ||--o{ SCANS : "validado en"
 ```
 
-### 12.3 Reglas de integridad clave
-- **Inventario:** se decrementa con `UPDATE ... WHERE stock >= qty` dentro de una transacción; las reservas expiran con un cron.
-- **Órdenes:** máquina de estados explícita; solo el webhook puede pasar una orden a `PAID`.
-- **Montos:** se guardan como enteros en centavos de COP (`amount_in_cents`), igual que espera Wompi.
+### 12.4 Política de Row Level Security (RLS)
+
+Esta política es **obligatoria** para todo el esquema y la siguen todas las migraciones. Gracias a ella, Supabase puede crear el esquema y las tablas desde `supabase/migrations/` con la seguridad incluida desde el primer `create table`.
+
+#### 12.4.1 Reglas
+1. **RLS habilitado en el 100 % de las tablas de `public`**, en la **misma migración** que crea la tabla (`alter table … enable row level security`). Sin excepciones, incluidas las tablas de catálogo.
+2. **Denegar por defecto:** una tabla sin políticas no es accesible para `anon` ni para `authenticated`. Solo se agregan las políticas necesarias.
+3. **Una política por operación** (`select`, `insert`, `update`, `delete`) y por rol de Postgres (`to anon`, `to authenticated`). **Nunca** `for all` ni `to public`.
+4. **Grants explícitos con privilegio mínimo:** cada migración hace `revoke all … from anon, authenticated` y luego otorga solo lo necesario. Así no se depende de los privilegios por defecto del proyecto. Las restricciones por columna se hacen con `grant update (col, …)`.
+5. **Roles de aplicación** (`admin`, `editor`, `commercial`, `operations`, `member_support`, `validator`) en `public.user_roles`, consultados con `private.has_role()` / `private.has_any_role()`. Estas funciones son `security definer`, `stable` y con `set search_path = ''`. **`admin` hereda todos los roles.**
+6. **Rendimiento:**
+   - `auth.uid()` y las funciones de rol se envuelven en `(select …)`, para que Postgres las evalúe una sola vez por consulta.
+   - Se indexan las columnas que usan las políticas (`user_id`, `status`, `published_at`).
+7. **`with check` en todo `insert` y `update`**, para que nadie pueda escribir filas que no podría leer ni cambiar el dueño (`user_id`) de una fila.
+8. **Escrituras sensibles solo desde el servidor** con la clave secreta, después de validar: pedidos, pagos, boletas, membresías, reservas, y los formularios públicos (contacto, newsletter, leads), que requieren Turnstile y rate limit. Esas tablas **no tienen políticas de escritura** para el cliente.
+9. **Vistas con `security_invoker = true`**. Las funciones `security definer` viven solo en `private`, con `search_path` vacío y `execute` otorgado de forma explícita.
+10. **La clave secreta nunca llega al navegador:** no lleva prefijo `NEXT_PUBLIC_` y el módulo que la usa importa `server-only`.
+11. **Chequeo automático en CI:**
+    - Falla si alguna tabla de `public` tiene RLS deshabilitado (`scripts/db-audit.ts`, ver `plan-supabase.md` §12).
+    - El *Security Advisor* de Supabase debe estar sin alertas antes de cada despliegue a producción.
+12. **Pruebas de la matriz:** cada política de §12.4.2 tiene una prueba automática con tres clientes: anónimo, hincha autenticado y staff con rol (`tests/rls/`).
+
+#### 12.4.2 Matriz de acceso
+
+Leyenda:
+- **R** = leer · **W** = insertar, actualizar y eliminar · **U(cols)** = actualizar solo esas columnas · **—** = sin acceso.
+- **propio** = solo filas donde `user_id = auth.uid()` · **srv** = solo el servidor con la clave secreta (ignora RLS).
+
+| Tabla(s) | `anon` | `authenticated` (hincha) | Staff (rol) | Escritura desde servidor |
+|---|---|---|---|---|
+| `site_settings`, `navigation_items`, `alert_banners`, `home_sections` | R | R | `admin`: W · `editor`: W en `alert_banners` y `home_sections` | — |
+| `posts`, `pages`, `galleries`, `gallery_items` | R (solo `status = 'published'` y `published_at <= now()`) | R (ídem) | `editor`: R todo + W | — |
+| `categories`, `tags`, `post_tags`, `media` | R | R | `editor`: W · `commercial`: W en `media` | — |
+| `content_revisions` | — | — | `editor`: R + insert | — |
+| `players`, `player_seasons`, `staff_members`, `seasons`, `competitions`, `teams`, `venues` | R | R | `editor`: W | — |
+| `matches`, `match_lineups`, `match_events`, `standings`, `standing_rows` | R | R | `editor`: W | — |
+| `sponsors` | R (solo activos y vigentes) | R (ídem) | `commercial`: R todo + W | — |
+| `contact_messages` | — | — | `editor`, `commercial`: R + U(`status`) | srv (insert tras Turnstile) |
+| `sponsor_leads` | — | — | `commercial`: R + U(`status`) | srv |
+| `newsletter_subscribers` | — | — | `editor`: R | srv (alta, confirmación, baja) |
+| `profiles` | — | propio: R + U(datos personales) | `member_support`: R | srv (trigger al registrarse) |
+| `user_roles` | — | propio: R | `admin`: W | — |
+| `product_categories`, `products`, `product_variants`, `shipping_zones`, `membership_plans` | R (solo activos) | R (ídem) | `commercial`: R todo + W | — |
+| `coupons` | — | — | `commercial`: W | srv (validación y consumo) |
+| `carts`, `cart_items` | — | propio: R + W | — | srv (carritos de invitado) |
+| `orders`, `order_items` | — | propio: R | `commercial`, `member_support`: R · `commercial`: U(`fulfillment_status`, `tracking_number`) | srv (crear, estados de pago) |
+| `payments` | — | — | `admin`, `member_support`: R | srv |
+| `invoices` | — | propio: R | `commercial`, `member_support`: R | srv |
+| `memberships` | — | propio: R | `member_support`: R | srv |
+| `ticketed_events`, `sections`, `ticket_types` | R (solo publicados) | R (ídem) | `operations`: R todo + W | — |
+| `tickets` | — | propio: R | `operations`: R | srv (emisión, validación) |
+| `scans` | — | — | `operations`, `validator`: R | srv (vía endpoint del validador) |
+| `audit_log` | — | — | `admin`: R | triggers |
+| `private.*` (`webhook_events`, `rate_limits`, `app_environment`) | — | — | — (no expuesto) | funciones RPC |
+
+**Storage (`storage.objects`):**
+
+| Bucket | Público | Lectura | Escritura |
+|---|---|---|---|
+| `media` (fotos, logos, escudos) | Sí (URL pública; no se permite listar) | Por URL | `editor`, `commercial`: insert, update y delete |
+| `documents` (facturas PDF, carnets, boletas) | No | Propietario: carpeta `{user_id}/…` · staff con rol | srv |
+| `press-kit` | Sí | Por URL | `editor` |
+
+#### 12.4.3 Migración base de identidad, roles y helpers
+
+> 📌 **El SQL definitivo y probado de TODAS las migraciones está en [`AITools/plan-supabase.md`](./plan-supabase.md)**, que es la fuente de verdad del esquema, las políticas RLS, las llaves y el despliegue. Los fragmentos de §12.4.3 y §12.4.4 son ilustrativos y pueden diferir en detalles (p. ej. el SQL final agrega `email` a `profiles`, el dominio `slug_text` y el bloqueo de funciones de `private`).
+
+Es la primera migración del proyecto (`supabase/migrations/<timestamp>_identity_roles_rls.sql`):
+
+```sql
+-- =========================================================
+-- Esquema privado: no se expone por la Data API
+-- =========================================================
+create schema if not exists private;
+revoke all on schema private from public;
+grant usage on schema private to authenticated;   -- necesario para evaluar las políticas
+
+-- =========================================================
+-- Roles de aplicación
+-- =========================================================
+create type public.app_role as enum (
+  'admin', 'editor', 'commercial', 'operations', 'member_support', 'validator'
+);
+
+-- =========================================================
+-- Perfiles (1:1 con auth.users)
+-- =========================================================
+create table public.profiles (
+  id               uuid primary key references auth.users (id) on delete cascade,
+  full_name        text,
+  document_type    text check (document_type in ('CC', 'CE', 'TI', 'PA')),
+  document_number  text,
+  phone            text,
+  birth_date       date,
+  marketing_consent_at timestamptz,
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+alter table public.profiles enable row level security;
+
+-- =========================================================
+-- Asignación de roles
+-- =========================================================
+create table public.user_roles (
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  role       public.app_role not null,
+  granted_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (user_id, role)
+);
+alter table public.user_roles enable row level security;
+
+-- =========================================================
+-- Helpers para políticas (security definer, search_path vacío)
+-- 'admin' hereda todos los roles
+-- =========================================================
+create or replace function private.has_role(required public.app_role)
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (
+    select 1 from public.user_roles ur
+    where ur.user_id = (select auth.uid())
+      and (ur.role = required or ur.role = 'admin')
+  );
+$$;
+
+create or replace function private.has_any_role(required public.app_role[])
+returns boolean
+language sql stable security definer set search_path = ''
+as $$
+  select exists (
+    select 1 from public.user_roles ur
+    where ur.user_id = (select auth.uid())
+      and (ur.role = any (required) or ur.role = 'admin')
+  );
+$$;
+
+revoke execute on function private.has_role(public.app_role) from public;
+revoke execute on function private.has_any_role(public.app_role[]) from public;
+grant execute on function private.has_role(public.app_role) to authenticated;
+grant execute on function private.has_any_role(public.app_role[]) to authenticated;
+
+-- =========================================================
+-- Triggers utilitarios
+-- =========================================================
+create or replace function private.set_updated_at()
+returns trigger language plpgsql set search_path = ''
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+create trigger profiles_set_updated_at
+  before update on public.profiles
+  for each row execute function private.set_updated_at();
+
+create or replace function private.handle_new_user()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.profiles (id, full_name)
+  values (new.id, new.raw_user_meta_data ->> 'full_name');
+  return new;
+end;
+$$;
+
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function private.handle_new_user();
+
+-- =========================================================
+-- Grants + políticas: profiles
+-- =========================================================
+revoke all on table public.profiles from anon, authenticated;
+grant select on table public.profiles to authenticated;
+grant update (full_name, document_type, document_number, phone, birth_date, marketing_consent_at)
+  on table public.profiles to authenticated;
+
+create policy "profiles: el dueño lee su perfil"
+  on public.profiles for select to authenticated
+  using (id = (select auth.uid()));
+
+create policy "profiles: atención al socio lee perfiles"
+  on public.profiles for select to authenticated
+  using ((select private.has_role('member_support')));
+
+create policy "profiles: el dueño actualiza su perfil"
+  on public.profiles for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
+
+-- =========================================================
+-- Grants + políticas: user_roles
+-- =========================================================
+revoke all on table public.user_roles from anon, authenticated;
+grant select, insert, delete on table public.user_roles to authenticated;
+
+create policy "user_roles: cada usuario lee sus roles"
+  on public.user_roles for select to authenticated
+  using (user_id = (select auth.uid()));
+
+create policy "user_roles: admin lee todos"
+  on public.user_roles for select to authenticated
+  using ((select private.has_role('admin')));
+
+create policy "user_roles: admin asigna roles"
+  on public.user_roles for insert to authenticated
+  with check ((select private.has_role('admin')));
+
+create policy "user_roles: admin revoca roles"
+  on public.user_roles for delete to authenticated
+  using ((select private.has_role('admin')));
+```
+
+> El **primer administrador** no se puede crear desde la app, porque nadie tiene el rol todavía. Se asigna con un script de servidor (`scripts/grant-admin.ts`, que usa la cadena de conexión de la DB) o desde el SQL Editor del dashboard de Supabase.
+
+#### 12.4.4 Plantillas de política por tipo de tabla
+
+**A. Contenido publicable** (patrón para `posts`, `pages`, `galleries`):
+```sql
+create type public.publish_status as enum ('draft', 'published', 'archived');
+
+create table public.posts (
+  id            uuid primary key default gen_random_uuid(),
+  title         text not null,
+  slug          text not null unique,
+  excerpt       text,
+  content       jsonb not null default '{}'::jsonb,       -- documento Tiptap
+  hero_image_id uuid references public.media (id) on delete set null,
+  category_id   uuid references public.categories (id) on delete set null,
+  status        public.publish_status not null default 'draft',
+  published_at  timestamptz,
+  author_id     uuid references auth.users (id) on delete set null default auth.uid(),
+  seo           jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now(),
+  updated_at    timestamptz not null default now(),
+  constraint posts_published_needs_date check (status <> 'published' or published_at is not null)
+);
+create index posts_public_idx on public.posts (status, published_at desc);
+create trigger posts_set_updated_at before update on public.posts
+  for each row execute function private.set_updated_at();
+
+alter table public.posts enable row level security;
+revoke all on table public.posts from anon, authenticated;
+grant select on table public.posts to anon;
+grant select, insert, update, delete on table public.posts to authenticated;
+
+-- Lectura pública: solo publicado y con fecha cumplida (esto resuelve la publicación programada)
+create policy "posts: público lee publicados"
+  on public.posts for select to anon, authenticated
+  using (status = 'published' and published_at <= now());
+
+create policy "posts: editores leen todo"
+  on public.posts for select to authenticated
+  using ((select private.has_role('editor')));
+
+create policy "posts: editores crean"
+  on public.posts for insert to authenticated
+  with check ((select private.has_role('editor')));
+
+create policy "posts: editores actualizan"
+  on public.posts for update to authenticated
+  using ((select private.has_role('editor')))
+  with check ((select private.has_role('editor')));
+
+create policy "posts: editores eliminan"
+  on public.posts for delete to authenticated
+  using ((select private.has_role('editor')));
+```
+
+**B. Catálogo de lectura pública** (patrón para `players`, `matches`, `teams`, `standings`, etc.):
+- Igual que A, pero la política de lectura pública es `using (true)`, o `using (is_active)` cuando la tabla tiene esa bandera.
+- La escritura queda limitada al rol dueño del dominio (`editor`, `commercial` u `operations`).
+
+**C. Datos del propietario con escritura del servidor** (patrón para `orders`, `memberships`, `tickets`):
+```sql
+alter table public.orders enable row level security;
+revoke all on table public.orders from anon, authenticated;
+grant select on table public.orders to authenticated;
+grant update (fulfillment_status, tracking_number) on table public.orders to authenticated;
+create index orders_user_id_idx on public.orders (user_id);
+
+create policy "orders: el dueño lee sus pedidos"
+  on public.orders for select to authenticated
+  using (user_id = (select auth.uid()));
+
+create policy "orders: staff lee pedidos"
+  on public.orders for select to authenticated
+  using ((select private.has_any_role(array['commercial', 'member_support']::public.app_role[])));
+
+create policy "orders: comercial actualiza el despacho"
+  on public.orders for update to authenticated
+  using ((select private.has_role('commercial')))
+  with check ((select private.has_role('commercial')));
+
+-- Sin políticas de insert/delete: crear pedidos y cambiar estados de pago es solo del servidor (clave secreta)
+```
+
+**D. Bandeja de formularios públicos** (patrón para `contact_messages`, `sponsor_leads`, `newsletter_subscribers`):
+- RLS habilitado y **sin grants ni políticas para `anon`**.
+- El servidor inserta con la clave secreta después de validar Turnstile, el rate limit y Zod.
+- El staff con rol lee la bandeja y actualiza `status` mediante un grant por columna.
+
+**E. Storage:**
+```sql
+insert into storage.buckets (id, name, public) values
+  ('media', 'media', true),
+  ('documents', 'documents', false),
+  ('press-kit', 'press-kit', true)
+on conflict (id) do nothing;
+
+create policy "media: staff sube archivos"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'media'
+    and (select private.has_any_role(array['editor', 'commercial']::public.app_role[]))
+  );
+
+create policy "media: staff actualiza archivos"
+  on storage.objects for update to authenticated
+  using (bucket_id = 'media' and (select private.has_any_role(array['editor', 'commercial']::public.app_role[])))
+  with check (bucket_id = 'media' and (select private.has_any_role(array['editor', 'commercial']::public.app_role[])));
+
+create policy "media: staff elimina archivos"
+  on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and (select private.has_any_role(array['editor', 'commercial']::public.app_role[])));
+
+create policy "documents: el dueño lee su carpeta"
+  on storage.objects for select to authenticated
+  using (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid())::text);
+```
+
+#### 12.4.5 Chequeo de RLS en CI
+```sql
+-- Debe devolver 0 filas; si no, el pipeline falla
+select schemaname, tablename
+from pg_tables
+where schemaname = 'public' and rowsecurity = false;
+```
+
+### 12.5 Reglas de integridad clave
+- **Inventario:** se decrementa con `UPDATE … SET stock = stock - $qty WHERE id = $id AND stock >= $qty` dentro de una función SQL transaccional. Las reservas expiran con **Supabase Cron**.
+- **Órdenes:** máquina de estados explícita; solo el webhook (servidor con clave secreta) puede pasar una orden a `paid`.
+- **Montos:** enteros en centavos de COP (`amount_cents bigint`), igual que espera Wompi.
+- **Fechas:** siempre `timestamptz` (UTC); se muestran en `America/Bogota`.
 - **Boletas:** índice único `(ticketed_event_id, attendee_document)` cuando aplique el límite por documento.
+- **Llaves foráneas:** `on delete restrict` en datos transaccionales y `set null` o `cascade` solo donde tiene sentido.
+- **Toda tabla** tiene `created_at` y `updated_at` (trigger `private.set_updated_at`).
 
 ---
 
 ## 13. Estructura del proyecto
 
-Un solo repositorio (Next.js + Payload). Estructura propuesta:
+Un solo repositorio (Next.js + migraciones de Supabase). Estructura propuesta:
 
 ```
 platziFC/
 ├── AITools/                              # Documentación y prompts para trabajar con IA
-│   └── platziFC-requerimientos.md        # Este documento
+│   ├── platziFC-requerimientos.md        # Este documento
+│   └── plan-cc.md                        # Plan de ejecución para Claude Code
 ├── docs/
-│   ├── adr/                              # Architecture Decision Records (ADR-001-cms.md, …)
+│   ├── adr/                              # Architecture Decision Records
 │   ├── brand/                            # Manual de marca, logos fuente
 │   ├── legal/                            # Borradores de políticas (revisados por abogado)
-│   └── runbooks/                         # Procedimientos: día de partido, incidentes de pago, restauración de backup
+│   └── runbooks/                         # Día de partido, incidentes de pago, restauración de backup
 ├── public/
 │   ├── favicon.ico
 │   ├── icons/                            # Íconos PWA
 │   └── og/                               # Imágenes Open Graph por defecto
+├── supabase/
+│   ├── config.toml                       # Generado por `supabase init` (no se usan servicios locales)
+│   ├── migrations/                       # SQL versionado: tablas + índices + RLS + grants + storage (16 migraciones, ver plan-supabase.md)
+│   └── seeds/dev_seed.sql                # Datos de ejemplo SOLO para dev (guard por entorno)
+├── scripts/
+│   ├── lib/db.ts                         # Conexión a la DB (Session pooler)
+│   ├── db-audit.ts                       # Auditoría de seguridad (RLS, grants, funciones); falla si hay violaciones
+│   ├── sql/audit.sql                     # Consulta de auditoría (0 filas = OK)
+│   ├── run-sql.ts                        # Ejecuta un archivo SQL (semilla)
+│   ├── set-environment.ts                # Marca el proyecto como dev o prod
+│   └── grant-admin.ts                    # Asigna el primer admin
 ├── src/
 │   ├── app/
-│   │   ├── (frontend)/                   # Sitio público
+│   │   ├── (frontend)/                   # Sitio público (rutas en español)
 │   │   │   ├── layout.tsx
 │   │   │   ├── page.tsx                  # Home
-│   │   │   ├── noticias/
-│   │   │   │   ├── page.tsx
-│   │   │   │   └── [slug]/page.tsx
-│   │   │   ├── plantel/
-│   │   │   │   ├── page.tsx
-│   │   │   │   └── [slug]/page.tsx
-│   │   │   ├── partidos/
-│   │   │   │   ├── page.tsx
-│   │   │   │   └── [slug]/page.tsx
-│   │   │   ├── tabla-de-posiciones/page.tsx
-│   │   │   ├── club/[slug]/page.tsx
-│   │   │   ├── patrocinadores/page.tsx
-│   │   │   ├── prensa/page.tsx
-│   │   │   ├── contacto/page.tsx
-│   │   │   ├── legal/[slug]/page.tsx
-│   │   │   ├── tienda/                   # F4
-│   │   │   ├── carrito/page.tsx          # F4
-│   │   │   ├── checkout/                 # F4 (page + resultado)
-│   │   │   ├── socios/                   # F5
-│   │   │   ├── boleteria/                # F6
-│   │   │   ├── (auth)/                   # ingresar, registro, recuperar
-│   │   │   └── mi-cuenta/                # Área privada (middleware de sesión)
-│   │   ├── (validador)/                  # F6 – PWA de validación en puerta
-│   │   │   └── validar/page.tsx
-│   │   ├── (payload)/                    # Generado por Payload: /admin y /api
-│   │   │   ├── admin/[[...segments]]/page.tsx
-│   │   │   └── api/[...slug]/route.ts
+│   │   │   ├── noticias/  plantel/  partidos/  tabla-de-posiciones/
+│   │   │   ├── club/[slug]/  patrocinadores/  prensa/  contacto/  legal/[slug]/
+│   │   │   ├── tienda/  carrito/  checkout/        # F4
+│   │   │   ├── socios/                              # F5
+│   │   │   ├── boleteria/                           # F6
+│   │   │   └── mi-cuenta/                           # F4+ (requiere sesión)
+│   │   ├── (auth)/
+│   │   │   ├── ingresar/page.tsx
+│   │   │   ├── recuperar/page.tsx
+│   │   │   └── auth/callback/route.ts    # Intercambio de código (OAuth, magic link, invitaciones)
+│   │   ├── admin/                        # Panel propio (requiere un rol de staff)
+│   │   │   ├── layout.tsx                # requireStaff() + sidebar
+│   │   │   ├── page.tsx                  # Dashboard
+│   │   │   ├── noticias/  paginas/  medios/  plantel/  partidos/  tabla/
+│   │   │   ├── patrocinadores/  home/  mensajes/  newsletter/
+│   │   │   ├── usuarios/                 # Solo admin: invitaciones y roles
+│   │   │   └── configuracion/
+│   │   ├── (validador)/validar/page.tsx  # F6 – PWA de validación en puerta
 │   │   ├── api/
 │   │   │   ├── webhooks/wompi/route.ts
 │   │   │   ├── revalidate/route.ts
-│   │   │   └── cron/                     # expire-reservations, membership-reminders
+│   │   │   └── cron/                     # Endpoints de Vercel Cron (protegidos con CRON_SECRET)
 │   │   ├── sitemap.ts
 │   │   ├── robots.ts
 │   │   └── not-found.tsx
 │   │
-│   ├── payload/                          # Configuración del CMS
-│   │   ├── collections/                  # Una carpeta por colección (Posts, Players, Matches, Orders, …)
-│   │   ├── globals/                      # SiteSettings, Header, Footer, AlertBanner
-│   │   ├── blocks/                       # Bloques del page builder (Hero, NewsGrid, SponsorStrip…)
-│   │   ├── access/                       # Reglas de acceso por rol (isAdmin, isEditor, isOwner…)
-│   │   ├── hooks/                        # revalidatePath, slugify, auditLog
-│   │   └── fields/                       # Campos reutilizables (slug, seo, money)
-│   ├── payload.config.ts
-│   │
-│   ├── modules/                          # Lógica de dominio (independiente de la UI)
-│   │   ├── content/                      # queries de noticias, páginas
+│   ├── modules/                          # Dominio: consultas + lógica pura, testeable
+│   │   ├── content/                      # posts, pages, media
 │   │   ├── matches/                      # calendario, tabla, estadísticas
-│   │   ├── shop/                         # carrito, precios, cupones, envío
-│   │   ├── membership/                   # planes, emisión de carnet, renovaciones
-│   │   ├── ticketing/                    # aforos, reservas, emisión y validación de QR
-│   │   ├── payments/
-│   │   │   ├── payment-provider.ts       # Interfaz
-│   │   │   ├── wompi/                    # Implementación + verificación de firma
-│   │   │   └── order-state-machine.ts
-│   │   ├── invoicing/                    # Interfaz + proveedor DIAN
-│   │   └── notifications/                # Envío de emails + plantillas React Email
+│   │   ├── club/                         # plantel, patrocinadores, configuración
+│   │   ├── community/                    # contacto, newsletter, leads
+│   │   ├── shop/                         # carrito, precios, cupones, envío (F4)
+│   │   ├── membership/                   # planes, carnet, renovaciones (F5)
+│   │   ├── ticketing/                    # aforos, reservas, QR (F6)
+│   │   ├── payments/                     # PaymentProvider, wompi/, order-state-machine.ts
+│   │   ├── invoicing/                    # InvoiceProvider
+│   │   └── notifications/                # EmailProvider + plantillas React Email
 │   │
 │   ├── components/
-│   │   ├── ui/                           # shadcn/ui (button, card, dialog…)
+│   │   ├── ui/                           # shadcn/ui
 │   │   ├── layout/                       # Header, Footer, Nav, AlertBanner
-│   │   ├── blocks/                       # Render de bloques del CMS
-│   │   ├── match/                        # MatchCard, Scoreboard, Countdown, LineUp
-│   │   ├── player/                       # PlayerCard, PlayerStats
-│   │   ├── shop/                         # ProductCard, CartDrawer, VariantPicker
-│   │   └── common/                       # SEO, ShareButtons, RichText, Image
+│   │   ├── admin/                        # DataTable, FormKit, RichTextEditor (Tiptap), MediaPicker
+│   │   ├── sections/                     # Secciones de la home
+│   │   ├── match/  player/  shop/
+│   │   └── common/                       # SEO, ShareButtons, RichTextRenderer, Image
 │   │
-│   ├── lib/                              # Utilidades transversales
-│   │   ├── env.ts                        # Validación de variables de entorno con Zod
+│   ├── lib/
+│   │   ├── supabase/
+│   │   │   ├── public.ts                 # Cliente anónimo sin cookies (SSG/ISR)
+│   │   │   ├── server.ts                 # Cliente con sesión (RSC, Server Actions, Route Handlers)
+│   │   │   ├── browser.ts                # Cliente de navegador (uploads, auth UI)
+│   │   │   ├── admin.ts                  # Clave secreta · import 'server-only'
+│   │   │   ├── middleware.ts             # Refresco de sesión
+│   │   │   └── database.types.ts         # Generado: supabase gen types
+│   │   ├── auth.ts                       # getUser, getRoles, requireRole, requireStaff
+│   │   ├── env.ts                        # Validación de variables con Zod
 │   │   ├── format.ts                     # COP, fechas America/Bogota
-│   │   ├── seo.ts                        # Generadores de metadata + JSON-LD
-│   │   ├── auth.ts
-│   │   ├── rate-limit.ts
+│   │   ├── seo.ts                        # Metadata + JSON-LD
+│   │   ├── rate-limit.ts                 # Llama al RPC public.rate_limit_hit (clave secreta)
 │   │   └── qr.ts                         # Firma y verificación de tokens QR
-│   ├── i18n/
-│   │   └── es.ts                         # Textos de UI (listo para agregar en.ts)
-│   └── styles/
-│       └── globals.css                   # Tailwind + design tokens
+│   ├── i18n/es.ts                        # Textos de UI
+│   ├── styles/globals.css                # Tailwind + design tokens
+│   └── middleware.ts                     # (o proxy.ts según la versión de Next.js) sesión + guardia de /admin
 │
 ├── tests/
-│   ├── unit/                             # Vitest: modules/*
-│   ├── integration/                      # Webhooks, máquina de estados, inventario
-│   └── e2e/                              # Playwright: navegación, checkout, validación QR
+│   ├── unit/                             # Vitest: modules/*, lib/*
+│   ├── integration/                      # Server Actions, webhooks, funciones SQL (contra el proyecto dev)
+│   ├── rls/                              # Matriz §12.4.2 con clientes anon / hincha / staff
+│   └── e2e/                              # Playwright
 ├── .github/
-│   ├── workflows/ci.yml                  # lint + typecheck + test + build
+│   ├── workflows/ci.yml                  # lint + typecheck + test + migraciones dev + db-audit + build
+│   ├── workflows/migrate-prod.yml        # db push a producción al hacer merge a main
 │   └── pull_request_template.md
 ├── .env.example
-├── .eslintrc / eslint.config.mjs
+├── eslint.config.mjs
 ├── .prettierrc
 ├── next.config.ts
-├── tailwind.config.ts
 ├── tsconfig.json
 ├── vitest.config.ts
 ├── playwright.config.ts
@@ -687,7 +1082,8 @@ platziFC/
 ```
 
 ### 13.1 Convenciones
-- **Rutas y slugs** en español; **código** (variables, funciones, carpetas técnicas) en inglés.
+- **Rutas y slugs** en español; **código**, tablas y columnas (`snake_case`) en inglés.
+- **Migraciones:** un archivo por cambio, creado con `supabase migration new <nombre>`. Nunca se edita una migración ya aplicada en producción; se crea una nueva.
 - **Ramas:** `main` (producción) + ramas cortas `feat/…`, `fix/…`, `chore/…`. Un PR por historia, aunque trabajes solo (genera previews y disciplina).
 - **Commits:** Conventional Commits (`feat(shop): agrega selector de talla`).
 - **Gestor de paquetes:** pnpm. **Node** LTS fijado en `.nvmrc`.
@@ -712,7 +1108,7 @@ gantt
     F0 Descubrimiento y marca      :f0, 2026-12-01, 14d
     F1 Fundaciones técnicas        :f1, after f0, 14d
     section MVP
-    F2 MVP de contenidos           :f2, after f1, 35d
+    F2 MVP de contenidos + admin   :f2, after f1, 49d
     F3 Lanzamiento                 :milestone, f3, after f2, 7d
     section Monetización
     F4 Tienda + cuentas + pagos    :f4, after f3, 35d
@@ -732,22 +1128,25 @@ gantt
 - **Criterio de salida:** marca aprobada, wireframes validados, responsable de contenido designado.
 
 ### F1 — Fundaciones técnicas (2 semanas)
-**Objetivo:** un esqueleto desplegado en producción, con calidad automatizada.
-- Crear el repositorio y el proyecto con la plantilla oficial de Payload + Next.js.
-- Configurar TypeScript estricto, ESLint, Prettier, Tailwind y shadcn/ui.
-- Base de datos Postgres (Neon), almacenamiento de medios y variables de entorno validadas con Zod.
-- CI en GitHub Actions (lint, typecheck, test, build) y despliegue en Vercel con previews por PR.
-- Sentry, Vercel Analytics, `CLAUDE.md` y ADR‑001.
+**Objetivo:** un esqueleto con calidad automatizada, conectado a Supabase y con el acceso del staff resuelto.
+- Crear el proyecto Next.js (TypeScript, Tailwind, App Router) en el repositorio existente.
+- Crear los proyectos de Supabase **`platzifc-dev`** y **`platzifc-prod`**, instalar la Supabase CLI y vincular el proyecto dev (sin Docker).
+- Primera migración: esquema `private`, `profiles`, `user_roles`, helpers de rol y políticas RLS (§12.4.3), más el script `db-audit`.
+- Configurar TypeScript estricto, ESLint, Prettier, shadcn/ui y variables de entorno validadas con Zod.
+- Acceso del staff con Supabase Auth (invitación y contraseña) y protección de `/admin` por rol.
+- CI en GitHub Actions: lint, typecheck, test, migraciones al proyecto dev, `db-audit`, pruebas de RLS y build.
+- `CLAUDE.md`, ADR‑001 (Supabase) y ADR‑002 (entornos cloud sin Docker).
 - Layout base: Header, Footer, design tokens y página 404.
-- **Criterio de salida:** `main` se despliega solo; `/admin` funciona con un usuario administrador.
+- **Criterio de salida:** CI en verde; un admin entra a `/admin` y RLS bloquea a los usuarios sin rol.
 
-### F2 — MVP de contenidos (5 semanas, unos 2,5 sprints)
+### F2 — MVP de contenidos + panel de administración (7 semanas, unos 3,5 sprints)
 | Sprint | Entregables |
 |---|---|
-| S1 | Colecciones `posts`, `categories`, `media`, `pages`; listado y detalle de noticias; RichText; SEO por página |
-| S2 | `players`, `staff`, `seasons`, `competitions`, `teams`, `venues`, `matches`; páginas de plantel, ficha de jugador, calendario y ficha de partido |
-| S3 | Home con bloques (próximo partido con cuenta regresiva, resultados, noticias, patrocinadores); tabla de posiciones; páginas del club; patrocinadores; contacto; newsletter; banner de cookies; páginas legales; sitemap, robots y JSON‑LD |
-- **Criterio de salida:** todos los "Must" del MVP en §5, Lighthouse ≥ 90 y pruebas E2E de navegación pasando.
+| S1 | Kit del admin (tablas de datos, formularios, editor Tiptap, selector de medios); `media` y Storage con políticas; noticias (`posts`, `categories`, `tags`) con RLS, admin, listado y detalle |
+| S2 | `seasons`, `competitions`, `teams`, `venues`, `players`, `staff_members`; admin y páginas de plantel y ficha de jugador |
+| S3 | `matches`, `match_lineups`, `match_events`, `standings`; admin de partidos y resultados; calendario, ficha de partido y tabla de posiciones; estadísticas |
+| S4 | Home por secciones, patrocinadores, páginas del club, contacto, newsletter, cookies, legales, SEO, seed y suite de pruebas E2E y RLS |
+- **Criterio de salida:** todos los "Must" del MVP en §5 · todas las tablas con RLS y su matriz probada · Lighthouse ≥ 90 · E2E en verde.
 
 ### F3 — Lanzamiento (1 semana)
 - Carga de contenido real: plantel completo con fotos, calendario del torneo y 5+ noticias.
@@ -828,7 +1227,7 @@ gantt
 - **H8.2** Como validador, quiero escanear un QR y ver en menos de 1 s si es válido, ya usado o falso.
 - **H8.3** Como taquilla, quiero ver en vivo cuántas boletas se han vendido e ingresado por localidad.
 
-**Definition of Done (DoD):** código en `main` vía PR · CI en verde · pruebas de la lógica de dominio · accesible por teclado · probado en móvil · contenido administrable desde el CMS (si aplica) · documentación o ADR actualizados si hubo una decisión.
+**Definition of Done (DoD):** código en `main` vía PR · CI en verde · pruebas de la lógica de dominio · accesible por teclado · probado en móvil · contenido administrable desde `/admin` (si aplica) · tabla nueva con RLS y su prueba · documentación o ADR actualizados si hubo una decisión.
 
 ---
 
@@ -838,7 +1237,8 @@ gantt
 |---|---|---|---|
 | Estático | TypeScript estricto, ESLint | Tipos y errores comunes | 100 % del código |
 | Unitarias | Vitest | `modules/*`: precios, cupones, máquina de estados, firma de QR, formateo COP y fechas | ≥ 80 % en `modules/` |
-| Integración | Vitest + Postgres de prueba | Webhook de Wompi (firma válida e inválida, duplicados), inventario concurrente, expiración de reservas | Todos los flujos de dinero |
+| Integración | Vitest contra el proyecto Supabase **dev** (datos de prueba con prefijo y limpieza al final) | Server Actions, funciones SQL, webhook de Wompi (firma válida e inválida, duplicados), inventario concurrente, expiración de reservas | Todos los flujos de dinero |
+| Seguridad de datos (RLS) | Vitest + `supabase-js` con clientes anónimo, hincha y staff por rol | Cada celda de la matriz de §12.4.2 (permitido y denegado) más `db-audit` (ninguna tabla sin RLS) | 100 % de las tablas de `public` |
 | E2E | Playwright | Navegación del MVP, checkout en sandbox, compra de boleta, validación de QR | Flujos críticos |
 | Accesibilidad | axe (Playwright) + Lighthouse CI | WCAG AA | Sin errores críticos |
 | Rendimiento | Lighthouse CI, Vercel Speed Insights | Core Web Vitals | ≥ 90 |
@@ -851,13 +1251,26 @@ gantt
 
 | Entorno | URL | Base de datos | Pasarela | Uso |
 |---|---|---|---|---|
-| Local | `localhost:3000` | Postgres local (Docker) o rama de Neon | Wompi sandbox | Desarrollo |
-| Preview | `*.vercel.app` por PR | Rama de Neon por PR | Wompi sandbox | Revisión |
-| Producción | `platzifc.co` | Neon (rama main) | Wompi producción | Público |
+| Local | `localhost:3000` | Proyecto Supabase **`platzifc-dev`** (nube) | Wompi sandbox | Desarrollo |
+| Preview | `*.vercel.app` por PR | Proyecto Supabase **`platzifc-dev`** | Wompi sandbox | Revisión |
+| Producción | `platzifc.co` | Proyecto Supabase **`platzifc-prod`** (plan Pro antes del lanzamiento) | Wompi producción | Público |
 
-- **Migraciones** de base de datos versionadas (Payload migrations) y aplicadas en el pipeline antes del despliegue.
-- **Variables de entorno** documentadas en `.env.example` y validadas al arrancar (`src/lib/env.ts`).
-- **Backups:** point‑in‑time recovery de Neon más un export semanal a almacenamiento externo.
+- **Sin Docker:** no se ejecuta `supabase start` ni ningún servicio local. Se usan comandos de la CLI que trabajan contra proyectos remotos:
+  - `supabase migration new` para crear migraciones.
+  - `supabase db push` para aplicarlas.
+  - `supabase gen types typescript --project-id` para generar los tipos.
+  - Los comandos que necesitan una base de sombra local (`supabase db diff`, `db reset`) **no se usan**: las migraciones se escriben a mano.
+- **Migraciones:**
+  - Versionadas en `supabase/migrations/`.
+  - En cada PR, el CI las aplica al proyecto dev y corre `db-audit` y las pruebas de RLS.
+  - Al hacer merge a `main`, el workflow `migrate-prod.yml` las aplica a producción.
+  - Deben ser compatibles hacia atrás (*expand / contract*).
+- **Conexión desde CI:** usar la cadena del **Session pooler** de Supabase (IPv4), porque los runners de GitHub no siempre tienen IPv6.
+- **Variables de entorno** documentadas en `.env.example` y validadas al arrancar (`src/lib/env.ts`). La clave secreta de Supabase nunca lleva el prefijo `NEXT_PUBLIC_`.
+- **Backups:**
+  - Backups diarios de Supabase Pro en producción, con PITR opcional.
+  - `pg_dump` semanal cifrado hacia un almacenamiento externo (GitHub Actions).
+- **Pausa del plan gratuito:** los proyectos gratuitos de Supabase se pausan tras unos días sin actividad. Se acepta para dev, pero **producción debe estar en plan Pro**.
 - **Runbook "día de partido":** monitoreo de Sentry, contacto de soporte de Wompi, procedimiento de contingencia si la validación QR falla (lista impresa o modo sin conexión).
 - **Feature flags** sencillos (en `site-settings`) para activar tienda, socios y boletería sin redesplegar.
 
@@ -871,13 +1284,13 @@ gantt
 |---|---|---|---|
 | Dominio `.co` | ~1–3 (anual prorrateado) | ~1–3 | |
 | Vercel | 0 (Hobby) → **20 (Pro)** | 20+ | El plan Hobby no permite uso comercial: pasar a Pro antes de vender |
-| Neon / Supabase (Postgres) | 0 | 19–25 | Plan gratuito suficiente para el MVP |
-| Medios (Vercel Blob / Cloudinary) | 0–5 | 5–20 | Según el volumen de fotos |
+| Supabase dev (DB + Auth + Storage) | 0 | 0 | Plan gratuito (se pausa por inactividad) |
+| Supabase prod (DB + Auth + Storage) | 0 antes del lanzamiento → **25 (Pro)** | 25+ | Pro: sin pausas, backups diarios y más Storage; el uso extra se cobra aparte |
 | Resend (email) | 0 | 0–20 | Plan gratuito con límite diario |
 | Sentry | 0 | 0–26 | |
 | Wompi | Sin mensualidad | % + valor fijo por transacción | Revisar la tarifa vigente |
 | Factura electrónica | — | ~10–40 | Según el proveedor y el volumen de documentos |
-| **Total aproximado** | **~0–30** | **~60–150 + comisiones** | |
+| **Total aproximado** | **~0–50** (Pro de Vercel y Supabase al lanzar) | **~75–160 + comisiones** | |
 
 ---
 
@@ -887,13 +1300,15 @@ gantt
 |---|---|---|---|---|
 | R1 | Un solo desarrollador: si se enferma o le falta tiempo, todo se detiene | Alta | Alto | Alcance MVP estricto, documentación (`CLAUDE.md`, ADRs, runbooks), servicios gestionados, uso de asistentes de IA |
 | R2 | El MVP no está listo para el debut | Media | Alto | Empezar ya, recortar "Should/Could", plan B: landing de una página con próximo partido y redes |
-| R3 | Nadie del club carga contenido | Media | Alto | Designar un responsable en F0, capacitación, plantillas de noticia y CMS fácil de usar |
+| R3 | Nadie del club carga contenido | Media | Alto | Designar un responsable en F0, capacitación, plantillas de noticia y un admin fácil de usar |
 | R4 | Retrasos en la aprobación de la pasarela o la facturación | Media | Alto | Iniciar los trámites en F2 (necesitan NIT, RUT y cámara de comercio) |
 | R5 | Fallas o sobreventa en la boletería el día del partido | Media | Crítico | Solución puente con un operador externo en la primera temporada, prueba de carga, ensayo en un amistoso, modo sin conexión |
 | R6 | Incumplimiento normativo (datos o consumidor) | Baja | Alto | Revisión legal antes de F4, checklist de §9 |
-| R7 | Curva de aprendizaje del stack | Alta | Medio | Ruta de aprendizaje (§21), empezar con la plantilla oficial de Payload, construir por partes pequeñas |
+| R7 | Curva de aprendizaje del stack (SQL, RLS, Auth) y esfuerzo extra de construir el admin propio | Alta | Medio | Ruta de aprendizaje (§21), plantillas de política (§12.4.4), kit de admin reutilizable desde el primer CRUD, construir por partes pequeñas |
 | R8 | Fraude o bots en compras | Baja | Medio | Turnstile, rate limiting, límites por documento, antifraude de la pasarela |
 | R9 | Picos de tráfico (derbi, ascenso) | Baja | Medio | Contenido estático en CDN, colas de reserva, plan Pro |
+| R10 | RLS mal configurado expone datos personales o permite escrituras indebidas | Media | Crítico | Política de §12.4 (denegar por defecto, grants explícitos), `db-audit` en CI, pruebas de la matriz, Security Advisor sin alertas, clave secreta solo en servidor |
+| R11 | Pruebas y desarrollo comparten el proyecto dev y se ensucian los datos | Media | Bajo | Datos de prueba con prefijo y limpieza, seed idempotente, opción de un proyecto `platzifc-test` si crece el equipo |
 
 ---
 
@@ -922,15 +1337,17 @@ Como estás aprendiendo, cada fase trae su propio aprendizaje. Estudia "justo a 
 |---|---|---|
 | F1 | Git y GitHub (ramas, PRs), TypeScript básico, React (componentes, props, estado) | Configurar el repositorio y el CI |
 | F2 | Next.js App Router (Server Components, rutas dinámicas, `generateMetadata`, ISR), Tailwind CSS | Páginas de noticias y plantel |
-| F2 | Payload CMS (colecciones, campos, relaciones, access control, hooks) | Modelar `players` y `matches` |
+| F1 | Supabase: SQL básico de Postgres, migraciones, Auth con `@supabase/ssr`, **Row Level Security** y políticas | Migración de `profiles` y `user_roles` |
+| F2 | Formularios con React Hook Form + Zod, Server Actions, TanStack Table, Tiptap, Supabase Storage | Admin de noticias y plantel |
 | F3 | SEO técnico, Core Web Vitals, accesibilidad web básica | Auditoría con Lighthouse |
 | F4 | Server Actions, autenticación, bases de datos relacionales y transacciones, webhooks, seguridad web (OWASP) | Checkout con Wompi sandbox |
 | F5 | Cron jobs, emails transaccionales, firma criptográfica (HMAC/JWT) | Carnet con QR |
 | F6 | Concurrencia y bloqueos en Postgres, PWA y Service Workers, pruebas de carga | Reservas de boletas y validador |
 
 **Recomendaciones:**
-- Usa la **plantilla oficial "website" de Payload** como punto de partida: ya trae páginas, posts, medios, SEO y bloques.
-- Construye por **rebanadas verticales**: una funcionalidad completa (CMS → página → prueba) antes de empezar la siguiente.
+- Escribe **cada tabla junto con su RLS** en la misma migración (plantillas de §12.4.4). Nunca dejes "lo de seguridad para después".
+- Construye el **kit del admin** (tabla, formulario, selector de medios) en el primer CRUD y reutilízalo en los demás.
+- Construye por **rebanadas verticales**: una funcionalidad completa (migración con RLS → admin → página → prueba) antes de empezar la siguiente.
 - Mantén `CLAUDE.md` y este documento actualizados para que los asistentes de IA tengan contexto preciso del proyecto.
 
 ---
@@ -942,7 +1359,9 @@ Como estás aprendiendo, cada fase trae su propio aprendizaje. Estudia "justo a 
 | **DIMAYOR** | División Mayor del Fútbol Colombiano, organizadora de las ligas profesionales |
 | **Primera B / Torneo de Ascenso** | Segunda categoría del fútbol profesional colombiano |
 | **MVP** | Producto mínimo viable: la versión más pequeña que aporta valor real |
-| **CMS headless** | Sistema de gestión de contenido que expone datos por API, separado de la presentación |
+| **Supabase** | Plataforma *backend as a service* sobre PostgreSQL: base de datos, autenticación, almacenamiento de archivos, cron y tiempo real |
+| **RLS (Row Level Security)** | Seguridad a nivel de fila de PostgreSQL: políticas que deciden qué filas puede leer o modificar cada usuario |
+| **Migración** | Archivo SQL versionado que cambia el esquema de la base de datos de forma reproducible |
 | **SSG / ISR** | Generación estática / regeneración estática incremental de páginas en Next.js |
 | **Webhook** | Notificación HTTP que un servicio externo (p. ej. Wompi) envía a nuestro servidor cuando ocurre un evento |
 | **Idempotencia** | Propiedad de una operación que produce el mismo resultado aunque se ejecute varias veces |
@@ -957,5 +1376,5 @@ Como estás aprendiendo, cada fase trae su propio aprendizaje. Estudia "justo a 
 ### Próximos pasos inmediatos
 1. Validar este documento con la directiva de platziFC y resolver **D1–D4**.
 2. Arrancar **F0**: dominio, redes y brief de marca.
-3. Crear el repositorio con la plantilla de Payload + Next.js y el tablero de GitHub Projects con las épicas de §15.
+3. Crear los proyectos `platzifc-dev` y `platzifc-prod` en Supabase, el proyecto Next.js en el repositorio y el tablero de GitHub Projects con las épicas de §15.
 4. Iniciar desde ya los trámites de la pasarela de pagos y la facturación electrónica (tardan semanas).
